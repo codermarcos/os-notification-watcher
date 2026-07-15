@@ -46,6 +46,8 @@ impl Matcher {
 
 fn compile_optional(pattern: Option<&str>, field: &str) -> Result<Option<Regex>> {
     pattern
-        .map(|value| Regex::new(value).with_context(|| format!("compiling {field} regex '{value}'")))
+        .map(|value| {
+            Regex::new(value).with_context(|| format!("compiling {field} regex '{value}'"))
+        })
         .transpose()
 }

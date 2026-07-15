@@ -2,7 +2,7 @@
 name = "os-notification-watcher"
 version = "0.1.0"
 edition = "2021"
-description = "Watches OS notifications and runs a configurable command when they match a regex filter"
+description = "Watches OS notifications and runs configurable actions when they match per-watcher regex filters"
 
 [dependencies]
 anyhow = "1"

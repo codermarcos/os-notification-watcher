@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use anyhow::{Context, Result};
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, Semaphore};
 
 use crate::config::Config;
 use crate::matcher::Matcher;
@@ -28,25 +28,39 @@ async fn main() -> Result<()> {
     tracing::info!(path = %config_path.display(), "loading configuration");
     let config = Config::load(&config_path)?;
 
-    let matcher = Matcher::from_filters(&config.filters).context("building notification matcher")?;
-    let runner = Arc::new(Runner::new(
-        config.action,
-        config.behavior.cooldown_seconds,
-        config.behavior.max_concurrent,
-        config.behavior.pass_notification_env,
-    ));
+    let semaphore = Arc::new(Semaphore::new(config.behavior.max_concurrent.max(1)));
+    let mut watchers = Vec::new();
+
+    for (index, watcher) in config.watchers.into_iter().enumerate() {
+        let watcher_name = watcher.display_name(index);
+        let matcher = Matcher::from_filters(&watcher.filters)
+            .with_context(|| format!("building matcher for watcher '{watcher_name}'"))?;
+        let runner = Arc::new(Runner::new(
+            watcher_name,
+            watcher.action,
+            config.behavior.cooldown_seconds,
+            Arc::clone(&semaphore),
+            config.behavior.pass_notification_env,
+        ));
+        watchers.push((matcher, runner));
+    }
+
+    tracing::info!(count = watchers.len(), "watchers configured");
 
     let (sender, mut receiver) = mpsc::channel(64);
 
     let consumer = tokio::spawn(async move {
         while let Some(notification) = receiver.recv().await {
-            if matcher.matches(&notification) {
-                tracing::info!(
-                    app = %notification.app_name,
-                    summary = %notification.summary,
-                    "notification matched, triggering command"
-                );
-                runner.trigger(notification).await;
+            for (matcher, runner) in &watchers {
+                if matcher.matches(&notification) {
+                    tracing::info!(
+                        watcher = %runner.watcher_name(),
+                        app = %notification.app_name,
+                        summary = %notification.summary,
+                        "notification matched, triggering command"
+                    );
+                    runner.trigger(notification.clone()).await;
+                }
             }
         }
     });
